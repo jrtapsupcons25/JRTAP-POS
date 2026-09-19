@@ -227,6 +227,7 @@ th.admin-only,td.admin-only{}
   <div class="tab-nav">
     <button class="tab-btn active" onclick="switchTab('sales',this)">Sales</button>
     <button class="tab-btn" onclick="switchTab('customers',this)">Customers</button>
+    <button class="tab-btn" onclick="switchTab('chat',this)">Chat<span id="chatUnreadBadge" class="cart-count hidden" style="margin-left:5px;">0</span></button>
     <button class="tab-btn" onclick="switchTab('credit',this)">Credit</button>
     <button class="tab-btn" onclick="switchTab('orders',this)">Orders</button>
     <button class="tab-btn" onclick="switchTab('expenses',this)">Expenses</button>
@@ -296,6 +297,18 @@ th.admin-only,td.admin-only{}
           <thead><tr><th>Name</th><th>Phone</th><th>Site</th><th>Added</th><th class="admin-only"></th></tr></thead>
           <tbody id="customerTable"></tbody>
         </table>
+      </div>
+    </div>
+
+    <div id="chatTab" class="tab-content">
+      <div class="panel">
+        <h3>Team <span>Chat</span></h3>
+        <div class="setup-note">One shared channel for the whole team \u2014 everyone with a login can see and post here.</div>
+        <div id="chatMessages" style="height:440px;overflow-y:auto;border:1px solid var(--line);border-radius:4px;padding:14px;margin-bottom:12px;background:#FAFAFB;"></div>
+        <div style="display:flex;gap:9px;">
+          <input type="text" id="chatInput" placeholder="Type a message..." maxlength="500" style="flex:1;padding:13px;border:2px solid var(--line);border-radius:3px;font-size:13px;">
+          <button class="primary-btn" onclick="sendChatMessage()" style="padding:13px 22px;">Send</button>
+        </div>
       </div>
     </div>
 
@@ -957,6 +970,7 @@ async function login(){
 }
 async function logout(){
   if(productsChannel){ sb.removeChannel(productsChannel); productsChannel=null; }
+  if(chatChannel){ sb.removeChannel(chatChannel); chatChannel=null; }
   await sb.auth.signOut();
   me=null; cart=[]; products=[]; customers=[];
   document.getElementById('posScreen').classList.add('hidden');
@@ -986,6 +1000,7 @@ document.addEventListener('keydown', e=>{
 });
 
 /* ================= realtime ================= */
+let chatChannel = null;
 function subscribeRealtime(){
   productsChannel = sb.channel('products-live')
     .on('postgres_changes', {event:'*', schema:'public', table:'products'}, payload=>{
@@ -999,12 +1014,67 @@ function subscribeRealtime(){
       if(document.getElementById('inventoryTab').classList.contains('active')) renderInventory();
     })
     .subscribe();
+
+  chatChannel = sb.channel('staff-chat-live')
+    .on('postgres_changes', {event:'INSERT', schema:'public', table:'staff_messages'}, payload=>{
+      chatMessages.push(payload.new);
+      const onChatTab = document.getElementById('chatTab').classList.contains('active');
+      if(onChatTab){ renderChatMessages(); }
+      else if(payload.new.sender_id !== me.id){ bumpChatUnread(); }
+    })
+    .subscribe();
 }
 function mapProductRow(r){
   return { id:r.id, name:r.name, category:r.category, unit:r.unit,
     cost:isAdmin()?Number(r.cost):undefined, srp:Number(r.srp), stock:Number(r.stock),
     sellable:r.sellable, needs_count:r.needs_count, image_url:r.image_url||null };
 }
+
+/* ================= team chat ================= */
+let chatMessages = [];
+let chatUnread = 0;
+async function loadChatHistory(){
+  const { data, error } = await sb.from('staff_messages').select('*').order('created_at', {ascending:true}).limit(200);
+  if(error){ toast('Could not load chat: '+error.message); return; }
+  chatMessages = data || [];
+  chatUnread = 0;
+  updateChatBadge();
+  renderChatMessages();
+}
+function renderChatMessages(){
+  const box = document.getElementById('chatMessages'); if(!box) return;
+  box.innerHTML = chatMessages.length ? chatMessages.map(m=>{
+    const mine = m.sender_id === me.id;
+    return `<div style="display:flex;justify-content:${mine?'flex-end':'flex-start'};margin-bottom:10px;">
+      <div style="max-width:75%;padding:9px 13px;border-radius:10px;background:${mine?'var(--red)':'#fff'};color:${mine?'#fff':'var(--ink)'};border:${mine?'none':'1px solid var(--line)'};">
+        ${!mine?`<div style="font-size:10px;font-weight:800;color:var(--red);margin-bottom:3px;">${m.sender_name}</div>`:''}
+        <div style="font-size:13px;line-height:1.4;word-wrap:break-word;">${escapeHtml(m.message)}</div>
+        <div style="font-size:9.5px;opacity:.7;margin-top:4px;text-align:right;">${new Date(m.created_at).toLocaleString('en-PH',{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})}</div>
+      </div></div>`;
+  }).join('') : '<div class="cart-empty">No messages yet \u2014 say hello!</div>';
+  box.scrollTop = box.scrollHeight;
+}
+function escapeHtml(s){
+  const d = document.createElement('div'); d.textContent = s; return d.innerHTML;
+}
+async function sendChatMessage(){
+  const input = document.getElementById('chatInput');
+  const text = input.value.trim();
+  if(!text) return;
+  input.value='';
+  const { error } = await sb.from('staff_messages').insert({ sender_id: me.id, sender_name: me.full_name, message: text });
+  if(error){ toast('Message could not send: '+error.message); input.value = text; }
+}
+function bumpChatUnread(){ chatUnread++; updateChatBadge(); }
+function updateChatBadge(){
+  const badge = document.getElementById('chatUnreadBadge'); if(!badge) return;
+  if(chatUnread>0){ badge.textContent = chatUnread; badge.classList.remove('hidden'); }
+  else badge.classList.add('hidden');
+}
+document.addEventListener('keydown', e=>{
+  if(e.key==='Enter' && e.target.id==='chatInput') sendChatMessage();
+});
+
 
 /* ================= products ================= */
 async function loadProducts(){
@@ -1307,6 +1377,7 @@ function switchTab(tab, btn){
   if(tab==='credit') loadCreditSummary();
   if(tab==='orders') loadOrders();
   if(tab==='history') loadActivityLog();
+  if(tab==='chat') loadChatHistory();
 }
 
 /* ================= customers ================= */
