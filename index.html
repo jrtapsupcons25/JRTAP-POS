@@ -229,6 +229,7 @@ th.admin-only,td.admin-only{}
     <button class="tab-btn" onclick="switchTab('customers',this)">Customers</button>
     <button class="tab-btn" onclick="switchTab('chat',this)">Chat<span id="chatUnreadBadge" class="cart-count hidden" style="margin-left:5px;">0</span></button>
     <button class="tab-btn" onclick="switchTab('credit',this)">Credit</button>
+    <button class="tab-btn" onclick="switchTab('returns',this)">Returns</button>
     <button class="tab-btn" onclick="switchTab('orders',this)">Orders</button>
     <button class="tab-btn" onclick="switchTab('expenses',this)">Expenses</button>
     <button class="tab-btn admin-only" onclick="switchTab('reports',this)">Analytics</button>
@@ -251,9 +252,18 @@ th.admin-only,td.admin-only{}
         </div>
         <div class="cart-section">
           <div class="cart-title"><span>Cart</span><span class="cart-count" id="cartCount">0</span></div>
+          <div id="exchangeBanner" class="setup-note hidden" style="margin-bottom:10px;background:#E8F5E9;border-color:#A5D6A7;color:#1B5E20;">
+            <b>EXCHANGE in progress</b> - credit <b id="exchangeBannerAmt"></b> from <span id="exchangeBannerNo"></span> will be taken off this sale. Add the new items, then check out.
+            <a href="#" onclick="cancelExchange();return false;" style="margin-left:6px;color:var(--red);font-weight:800;">Cancel exchange</a>
+          </div>
           <div class="customer-select">
             <label>Customer</label>
-            <select id="customerSelectSale"><option value="">Walk-in customer</option></select>
+            <select id="customerSelectSale" onchange="toggleWalkin()"><option value="">Walk-in customer</option></select>
+            <div id="walkinFields" style="margin-bottom:14px;">
+              <input id="walkinName" type="text" placeholder="Customer name (optional - saves to Customers)" style="width:100%;padding:9px;border:2px solid var(--line);border-radius:3px;font-size:12.5px;margin-bottom:6px;">
+              <input id="walkinAddress" type="text" placeholder="Address" style="width:100%;padding:9px;border:2px solid var(--line);border-radius:3px;font-size:12.5px;margin-bottom:6px;">
+              <input id="walkinPhone" type="tel" placeholder="Contact number (if available)" style="width:100%;padding:9px;border:2px solid var(--line);border-radius:3px;font-size:12.5px;">
+            </div>
           </div>
           <div class="vat-row">
             <button class="vat-opt active" id="vatOptVat" onclick="setVatType('VATABLE')">Vatable</button>
@@ -327,6 +337,28 @@ th.admin-only,td.admin-only{}
       </div>
     </div>
 
+    <div id="returnsTab" class="tab-content">
+      <div class="panel">
+        <h3>Returns <span>/ Exchanges</span></h3>
+        <div class="setup-note">Customer wants to return or change an item? Find the original receipt below (type the receipt number or the customer's name), tap <b>Return / Exchange</b>, and choose what is coming back. Stock and the reports update automatically.</div>
+        <div class="search-bar">
+          <input type="text" id="retSearch" placeholder="Receipt number or customer name..." onkeydown="if(event.key==='Enter')searchSalesForReturn()">
+          <button class="stock-btn" onclick="searchSalesForReturn()">Find</button>
+        </div>
+        <table class="data-table">
+          <thead><tr><th>Date</th><th>Receipt</th><th>Customer</th><th>Total</th><th>Status</th><th>Already returned</th><th></th></tr></thead>
+          <tbody id="retSalesTable"></tbody>
+        </table>
+      </div>
+      <div class="panel">
+        <h3>Recent <span>returns &amp; exchanges</span></h3>
+        <table class="data-table">
+          <thead><tr><th>Date</th><th>No.</th><th>Type</th><th>Receipt</th><th>Customer</th><th>Refund value</th><th>Reason</th><th>By</th></tr></thead>
+          <tbody id="retRecentTable"></tbody>
+        </table>
+      </div>
+    </div>
+
     <div id="ordersTab" class="tab-content">
       <div class="reports-grid">
         <div class="metric-card"><div class="metric-label">Pending</div><div class="metric-value" id="ordPending">0</div></div>
@@ -392,6 +424,7 @@ th.admin-only,td.admin-only{}
         <div class="metric-card"><div class="metric-label">Discounts given</div><div class="metric-value" id="mDisc">&#8369;0</div></div>
         <div class="metric-card"><div class="metric-label">VAT collected</div><div class="metric-value" id="mVat">&#8369;0</div></div>
         <div class="metric-card"><div class="metric-label">Transactions</div><div class="metric-value" id="mTxn">0</div></div>
+        <div class="metric-card"><div class="metric-label">Refunds &amp; exchanges</div><div class="metric-value" id="mRefunds">&#8369;0</div></div>
       </div>
       <div class="chart-container"><h4>Revenue vs profit</h4><div class="chart-wrapper"><canvas id="chartTrend"></canvas></div></div>
       <div class="chart-container"><h4>Top 10 products by profit</h4><div class="chart-wrapper"><canvas id="chartTop"></canvas></div></div>
@@ -495,6 +528,8 @@ th.admin-only,td.admin-only{}
         <select id="historyTypeFilter" onchange="renderActivityLog()" style="padding:10px 13px;border:2px solid var(--line);border-radius:3px;font-size:12px;font-weight:700;">
           <option value="">All activity types</option>
           <option value="Sale">Sales</option>
+          <option value="Return">Returns</option>
+          <option value="Exchange">Exchanges</option>
           <option value="Payment">Credit payments</option>
           <option value="Expense">Expenses</option>
           <option value="Delivery">Deliveries received</option>
@@ -549,9 +584,10 @@ th.admin-only,td.admin-only{}
       <label id="amountReceivedLabel">Amount received</label>
       <input type="number" id="amountReceived" placeholder="0.00" step="0.01">
     </div>
+    <div id="exchangeNote" class="setup-note hidden" style="margin-bottom:12px;background:#E8F5E9;border-color:#A5D6A7;color:#1B5E20;"></div>
     <div id="creditNote" class="setup-note hidden" style="margin-bottom:12px;">
       This will be recorded as <b>Credit / Not Yet Paid</b>. Leave the amount at 0 for fully on-credit,
-      or enter a down payment - either way the customer must be selected above (not Walk-in) so the
+      or enter a down payment - either way the customer must be picked above (or their name typed in) so the
       balance can be tracked and followed up later.
     </div>
     <div class="change-display" id="changeDisplay">Change <span id="changeAmount">0.00</span></div>
@@ -693,6 +729,37 @@ th.admin-only,td.admin-only{}
   </div>
 </div>
 
+<div id="saleReturnModal" class="modal">
+  <div class="modal-content" style="max-width:640px;">
+    <h2>Return / <span style="color:var(--red)">Exchange</span></h2>
+    <div id="srHeader" style="font-size:12px;margin-bottom:10px;"></div>
+    <div class="payment-methods" style="grid-template-columns:1fr 1fr;">
+      <div class="payment-method active" id="srKindReturn" onclick="setReturnKind('return')">Refund</div>
+      <div class="payment-method" id="srKindExchange" onclick="setReturnKind('exchange')">Exchange</div>
+    </div>
+    <div id="srKindNote" class="setup-note" style="margin:8px 0;"></div>
+    <table class="data-table">
+      <thead><tr><th>Item</th><th>Sold</th><th>Already returned</th><th>Return qty</th><th>Back to shelf?</th></tr></thead>
+      <tbody id="srItems"></tbody>
+    </table>
+    <div class="payment-field">
+      <label>Reason</label>
+      <select id="srReason" style="width:100%;padding:9px;border:2px solid var(--line);border-radius:3px;font-size:12.5px;margin-bottom:10px;">
+        <option>Defective / damaged item</option><option>Wrong item given</option><option>Wrong size / specification</option>
+        <option>Customer changed mind</option><option>Other</option>
+      </select>
+      <label>Note (required if Other)</label>
+      <input type="text" id="srNote" placeholder="Optional details">
+    </div>
+    <div class="change-display" id="srPreview" style="display:block;">Refund value <span id="srRefundAmt">0.00</span></div>
+    <div id="srPreviewNote" style="font-size:11px;color:var(--muted);margin:6px 0 10px;"></div>
+    <div class="modal-actions">
+      <button class="confirm-btn" id="srConfirmBtn" onclick="confirmSaleReturn()">Save return</button>
+      <button class="cancel-btn" onclick="closeModal('saleReturnModal')">Cancel</button>
+    </div>
+  </div>
+</div>
+
 <div id="paymentModal" class="modal">
   <div class="modal-content" style="max-width:380px;">
     <h2>Record <span style="color:var(--red)">payment</span></h2>
@@ -750,6 +817,7 @@ let products = [];        // catalog cache (admin: full rows w/ cost, cashier: n
 let customers = [];
 let cart = [];
 let selectedPaymentMethod = 'cash';
+let exchangeCredit = null; // {amount, returnNo} while an exchange is in progress
 let vatType = 'VATABLE';
 let restockId = null;
 let charts = {};
@@ -850,7 +918,7 @@ async function trySync(){
       if(item.type==='sale'){
         const { data: existing } = await sb.from('sales').select('id').eq('receipt_no', item.receipt).maybeSingle();
         if(existing){ continue; } // already synced earlier, drop from queue
-        const { error } = await sb.rpc('record_sale', item.payload);
+        const { error } = await sb.rpc('record_sale_v2', item.payload);
         if(error){
           item.lastError = error.message;
           item.attempts = (item.attempts||0)+1;
@@ -1081,7 +1149,14 @@ async function loadProducts(){
   const table = isAdmin() ? 'products' : 'products_catalog';
   let data, error;
   try{
-    ({ data, error } = await sb.from(table).select('*').eq('active', true).order('name'));
+    // The database returns at most 1000 rows per request, so read in pages of 1000
+    data = [];
+    for(let from=0; ; from+=1000){
+      const r = await sb.from(table).select('*').eq('active', true).order('name').order('id').range(from, from+999);
+      if(r.error){ error = r.error; break; }
+      data = data.concat(r.data);
+      if(r.data.length < 1000) break;
+    }
   }catch(e){ error = e; }
   if(error){
     const cached = loadCache('jrtapProductsCache');
@@ -1122,7 +1197,7 @@ function renderProducts(){
   }
 
   const matches=products.filter(p=>p.sellable && p.name.toLowerCase().includes(s) && (!c||p.category===c));
-  const CAP=200;
+  const CAP=2000;
   const list=matches.slice(0,CAP);
   let html = list.length ? list.map(p=>`
     <div class="product-item ${p.stock<=0?'out':''}" onclick="addToCart(${p.id})">
@@ -1187,7 +1262,7 @@ function selectPayment(m,el){
 }
 function updatePaymentPreview(){
   const t=cartMath();
-  const amt=parseFloat(document.getElementById('amountReceived').value)||0;
+  const amt=(parseFloat(document.getElementById('amountReceived').value)||0) + (exchangeCredit?exchangeCredit.amount:0);
   const changeEl=document.getElementById('changeDisplay'), balEl=document.getElementById('balanceDisplay');
   if(selectedPaymentMethod==='credit'){
     changeEl.style.display='none';
@@ -1249,6 +1324,9 @@ function updateCartTotals(){
 /* ================= checkout ================= */
 function checkout(){
   const t=cartMath();
+  const xn=document.getElementById('exchangeNote');
+  if(exchangeCredit){ xn.classList.remove('hidden'); xn.innerHTML='Exchange credit <b>'+peso(exchangeCredit.amount)+'</b> ('+exchangeCredit.returnNo+') is already counted. Enter only the <b>extra cash</b> the customer hands over. If the new items cost less than the credit, the difference is given back as change.'; }
+  else xn.classList.add('hidden');
   document.getElementById('dueDisplay').value = peso(t.total);
   document.getElementById('amountReceived').value='';
   document.getElementById('changeDisplay').style.display='none';
@@ -1270,30 +1348,39 @@ async function completePayment(){
   const amt=parseFloat(document.getElementById('amountReceived').value)||0;
   const isCredit = selectedPaymentMethod==='credit';
   const cid = document.getElementById('customerSelectSale').value || null;
-  if(isCredit && !cid){ toast('Select a real customer for a credit sale - not Walk-in'); return; }
-  if(!isCredit && amt<t.total){ toast('Short by '+peso(t.total-amt)); return; }
-  if(isCredit && amt>t.total){ toast('Down payment cannot be more than the total'); return; }
+  const wName = cid ? '' : document.getElementById('walkinName').value.trim();
+  const wAddr = cid ? '' : document.getElementById('walkinAddress').value.trim();
+  const wPhone = cid ? '' : document.getElementById('walkinPhone').value.trim();
+  if(isCredit && !cid && !wName){ toast('Credit sale: pick a customer or type the customer name'); return; }
+  const xCredit = exchangeCredit ? exchangeCredit.amount : 0;
+  if(!isCredit && amt+xCredit<t.total){ toast('Short by '+peso(t.total-amt-xCredit)); return; }
+  if(isCredit && amt+xCredit>t.total){ toast('Down payment cannot be more than the total'); return; }
   const btn=document.getElementById('completeBtn'); btn.disabled=true; btn.innerHTML='<span class="spinner"></span>Processing';
-  const custName = cid ? (customers.find(c=>String(c.id)===String(cid))||{}).name : 'Walk-in';
+  const selCust = cid ? (customers.find(c=>String(c.id)===String(cid))||{}) : {};
+  const custName = cid ? selCust.name : (wName || 'Walk-in');
+  const custPhone = cid ? (selCust.phone||'') : wPhone;
+  const custAddr = cid ? (selCust.site||'') : wAddr;
   const receipt = Date.now().toString(36).toUpperCase()+Math.random().toString(36).substr(2,4).toUpperCase();
 
   const rpcPayload = {
     p_receipt: receipt,
     p_customer_id: cid ? Number(cid) : null,
     p_customer_name: custName || 'Walk-in',
+    p_customer_phone: custPhone || null,
+    p_customer_address: custAddr || null,
     p_vat_type: vatType,
     p_senior: document.getElementById('seniorChk').checked,
     p_exempt_id: document.getElementById('seniorId').value.trim(),
     p_discount: t.disc,
     p_payment: selectedPaymentMethod,
-    p_amount_received: amt,
+    p_amount_received: amt + xCredit,
     p_device: navigator.userAgent.slice(0,40),
     p_items: cart.map(i=>({ product_id:i.id, qty:i.qty, sold_price:i.price }))
   };
 
   let data, error, wentOffline = false;
   if(isOnlineNow){
-    try{ ({ data, error } = await sb.rpc('record_sale', rpcPayload)); }
+    try{ ({ data, error } = await sb.rpc('record_sale_v2', rpcPayload)); }
     catch(e){ error = e; }
     if(error && /fetch|network|Failed to fetch/i.test(String(error.message||error))){
       wentOffline = true;
@@ -1306,11 +1393,11 @@ async function completePayment(){
   }
 
   const receiptInfo = {
-    receipt, date: new Date().toISOString(), cashier: me.full_name, customer: custName||'Walk-in',
+    receipt, date: new Date().toISOString(), cashier: me.full_name, customer: custName||'Walk-in', phone: custPhone, address: custAddr,
     items: cart.map(i=>({name:i.name, qty:i.qty, price:i.price})), payment: selectedPaymentMethod,
     net: t.net, senior: t.senior, disc: t.disc, netAfter: t.netAfter, vat: t.vat, total: t.total,
-    amountReceived: amt, change: isCredit ? 0 : amt-t.total, vatType, pending: wentOffline || !isOnlineNow,
-    isCredit, balanceDue: data && data.balance_due!=null ? data.balance_due : Math.max(t.total-amt,0)
+    amountReceived: amt, exchangeCredit: xCredit, exchangeNo: exchangeCredit?exchangeCredit.returnNo:'', change: isCredit ? 0 : amt+xCredit-t.total, vatType, pending: wentOffline || !isOnlineNow,
+    isCredit, balanceDue: data && data.balance_due!=null ? data.balance_due : Math.max(t.total-amt-xCredit,0)
   };
 
   if(wentOffline){
@@ -1323,15 +1410,22 @@ async function completePayment(){
   } else {
     toast('Sale recorded - '+peso(data.total_due), true);
     loadProducts();
+    if(!cid && wName) loadCustomers();
   }
 
   btn.disabled=false; btn.textContent='Complete sale';
   showReceipt(receiptInfo);
   closeModal('checkoutModal');
-  cart=[]; document.getElementById('orderDiscount').value='';
+  exchangeCredit=null; document.getElementById('exchangeBanner').classList.add('hidden');
+  cart=[]; ['walkinName','walkinAddress','walkinPhone'].forEach(id=>document.getElementById(id).value='');
+  document.getElementById('orderDiscount').value='';
   document.getElementById('seniorChk').checked=false; document.getElementById('seniorId').value='';
   document.getElementById('seniorId').style.display='none'; setVatType('VATABLE');
   updateCartTotals();
+}
+function toggleWalkin(){
+  const walk = !document.getElementById('customerSelectSale').value;
+  document.getElementById('walkinFields').style.display = walk ? 'block' : 'none';
 }
 function showReceipt(s){
   document.getElementById('receiptContent').innerHTML = `
@@ -1344,6 +1438,8 @@ function showReceipt(s){
     <div class="receipt-line"><span>Date</span><span>${new Date(s.date).toLocaleString('en-PH')}</span></div>
     <div class="receipt-line"><span>Cashier</span><span>${s.cashier}</span></div>
     <div class="receipt-line"><span>Customer</span><span>${s.customer}</span></div>
+    ${s.address?`<div class="receipt-line"><span>Address</span><span>${s.address}</span></div>`:''}
+    ${s.phone?`<div class="receipt-line"><span>Contact</span><span>${s.phone}</span></div>`:''}
     <div class="receipt-line"><span>Payment</span><span>${s.payment.toUpperCase()}</span></div>
     <div class="receipt-divider"></div>
     ${s.items.map(i=>`<div class="receipt-line"><span>${i.name} x${i.qty}</span><span>${peso(i.price*i.qty)}</span></div>`).join('')}
@@ -1358,7 +1454,8 @@ function showReceipt(s){
     ${s.isCredit
       ? `<div class="receipt-line"><span>Down payment</span><span>${peso(s.amountReceived)}</span></div>
          <div class="receipt-line" style="font-weight:bold;"><span>BALANCE DUE</span><span>${peso(s.balanceDue)}</span></div>`
-      : `<div class="receipt-line"><span>Received</span><span>${peso(s.amountReceived)}</span></div>
+      : `${s.exchangeCredit>0?`<div class="receipt-line"><span>Exchange credit ${s.exchangeNo}</span><span>${peso(s.exchangeCredit)}</span></div>`:''}
+         <div class="receipt-line"><span>Received</span><span>${peso(s.amountReceived)}</span></div>
          <div class="receipt-line"><span>Change</span><span>${peso(s.change)}</span></div>`}
     <div class="receipt-divider"></div><div style="font-size:10px;">Salamat po! Thank you for your business.</div>`;
   document.getElementById('receiptModal').classList.add('active');
@@ -1375,6 +1472,7 @@ function switchTab(tab, btn){
   if(tab==='projects') loadProjects();
   if(tab==='customers') renderCustomers();
   if(tab==='credit') loadCreditSummary();
+  if(tab==='returns') loadReturnsTab();
   if(tab==='orders') loadOrders();
   if(tab==='history') loadActivityLog();
   if(tab==='chat') loadChatHistory();
@@ -1444,6 +1542,143 @@ function renderCustomers(){
 
 /* ================= credit / accounts receivable ================= */
 let creditSales = [];
+/* ================= returns & exchanges ================= */
+let retSale = null, retKind = 'return';
+async function loadReturnsTab(){ await searchSalesForReturn(); loadRecentReturns(); }
+async function searchSalesForReturn(){
+  if(!requireOnline('Returns')) return;
+  const q = document.getElementById('retSearch').value.trim();
+  const { data, error } = await sb.rpc('find_sales_for_return', { p_query: q });
+  if(error){ toast('Could not search sales: '+error.message); return; }
+  document.getElementById('retSalesTable').innerHTML = (data&&data.length) ? data.map(r=>`
+    <tr><td>${new Date(r.sold_at).toLocaleDateString('en-PH')}</td><td>#${escapeHtml(r.receipt_no)}</td>
+    <td><b>${escapeHtml(r.customer_name||'Walk-in')}</b></td><td>${peso(r.total_due)}</td>
+    <td>${r.payment_status==='credit'?'Credit (bal '+peso(r.balance_due)+')':'Paid'}</td>
+    <td>${Number(r.returned_amount)>0?peso(r.returned_amount):'-'}</td>
+    <td><button class="stock-btn" onclick="openSaleReturn(${r.sale_id})">Return / Exchange</button></td></tr>`).join('') :
+    '<tr><td colspan="7" style="text-align:center;color:var(--muted);padding:24px;">No sales found</td></tr>';
+}
+async function loadRecentReturns(){
+  const { data, error } = await sb.from('sale_returns').select('*').order('returned_at',{ascending:false}).limit(50);
+  if(error){ return; }
+  document.getElementById('retRecentTable').innerHTML = (data&&data.length) ? data.map(r=>`
+    <tr><td>${new Date(r.returned_at).toLocaleString('en-PH')}</td><td>${escapeHtml(r.return_no)}</td>
+    <td>${r.kind==='exchange'?'Exchange':'Refund'}</td><td>#${escapeHtml(r.receipt_no)}</td>
+    <td>${escapeHtml(r.customer_name||'Walk-in')}</td><td>${peso(r.refund_amount)}</td>
+    <td>${escapeHtml(r.reason)}</td><td>${escapeHtml(r.processed_by_name||'')}</td></tr>`).join('') :
+    '<tr><td colspan="8" style="text-align:center;color:var(--muted);padding:24px;">No returns yet</td></tr>';
+}
+async function openSaleReturn(saleId){
+  if(!requireOnline('Returns')) return;
+  const { data, error } = await sb.rpc('get_sale_for_return', { p_sale_id: saleId });
+  if(error){ toast('Could not open sale: '+error.message); return; }
+  retSale = data;
+  document.getElementById('srHeader').innerHTML = `Receipt <b>#${escapeHtml(data.receipt_no)}</b> &middot; ${new Date(data.sold_at).toLocaleString('en-PH')} &middot; ${escapeHtml(data.customer_name||'Walk-in')} &middot; Total <b>${peso(data.total_due)}</b>`;
+  document.getElementById('srItems').innerHTML = data.items.map(i=>{
+    const left = Number(i.qty) - Number(i.returned_qty);
+    return `<tr><td>${escapeHtml(i.product_name)}</td><td>${i.qty}</td><td>${i.returned_qty}</td>
+      <td>${left>0?`<input type="number" id="srq_${i.sale_item_id}" min="0" max="${left}" step="any" value="0" style="width:70px;" oninput="updateReturnPreview()">`:'<span style="color:var(--muted)">all returned</span>'}</td>
+      <td>${left>0?`<input type="checkbox" id="srs_${i.sale_item_id}" checked title="Tick if the item is in good condition and goes back on the shelf. Untick if damaged.">`:''}</td></tr>`;
+  }).join('');
+  document.getElementById('srReason').selectedIndex = 0;
+  document.getElementById('srNote').value = '';
+  setReturnKind('return');
+  updateReturnPreview();
+  document.getElementById('saleReturnModal').classList.add('active');
+}
+function setReturnKind(k){
+  retKind = k;
+  document.getElementById('srKindReturn').classList.toggle('active', k==='return');
+  document.getElementById('srKindExchange').classList.toggle('active', k==='exchange');
+  document.getElementById('srKindNote').innerHTML = k==='return'
+    ? '<b>Refund:</b> the customer gets their money back (or the unpaid balance is reduced if the sale was on credit).'
+    : '<b>Exchange:</b> the returned value becomes credit. After saving, you go to Sales to add the new items, and the credit is taken off the total.';
+  document.getElementById('srConfirmBtn').textContent = k==='return' ? 'Save return' : 'Save and pick new items';
+}
+function returnLines(){
+  if(!retSale) return [];
+  return retSale.items.map(i=>{
+    const el = document.getElementById('srq_'+i.sale_item_id);
+    const qty = el ? (parseFloat(el.value)||0) : 0;
+    const rs = document.getElementById('srs_'+i.sale_item_id);
+    return { item:i, qty, restock: rs ? rs.checked : true };
+  }).filter(l=>l.qty>0);
+}
+function updateReturnPreview(){
+  if(!retSale) return;
+  const factor = Number(retSale.refund_factor)||1;
+  const value = Math.round(returnLines().reduce((s,l)=>s+Number(l.item.sold_price)*l.qty*factor,0)*100)/100;
+  document.getElementById('srRefundAmt').textContent = peso(value);
+  const bal = Number(retSale.balance_due)||0;
+  let note = 'Includes VAT and any discount that was given on the sale.';
+  if(retSale.payment_status==='credit' && bal>0 && value>0){
+    const applied = Math.min(bal, value);
+    note += ' This was a credit sale: '+peso(applied)+' reduces the unpaid balance'+(value>applied?' and '+peso(value-applied)+' is '+(retKind==='exchange'?'exchange credit':'paid back')+'.':'.');
+  }
+  document.getElementById('srPreviewNote').textContent = note;
+}
+async function confirmSaleReturn(){
+  if(!requireOnline('Returns')) return;
+  const lines = returnLines();
+  if(!lines.length){ toast('Enter the quantity being returned'); return; }
+  for(const l of lines){
+    const left = Number(l.item.qty)-Number(l.item.returned_qty);
+    if(l.qty>left){ toast('Only '+left+' of '+l.item.product_name+' can still be returned'); return; }
+  }
+  const reasonSel = document.getElementById('srReason').value;
+  const note = document.getElementById('srNote').value.trim();
+  if(reasonSel==='Other' && !note){ toast('Please type the reason'); return; }
+  const reason = note ? reasonSel+' - '+note : reasonSel;
+  if(!confirm((retKind==='exchange'?'Save this EXCHANGE?':'Save this RETURN / REFUND?')+'\n\n'+lines.map(l=>l.qty+' x '+l.item.product_name+(l.restock?'':' (damaged, not restocked)')).join('\n'))) return;
+  const btn=document.getElementById('srConfirmBtn'); btn.disabled=true;
+  const { data, error } = await sb.rpc('record_return', {
+    p_sale_id: retSale.sale_id, p_kind: retKind, p_reason: reason,
+    p_items: lines.map(l=>({ sale_item_id:l.item.sale_item_id, qty:l.qty, restock:l.restock })),
+    p_device: navigator.userAgent.slice(0,40)
+  });
+  btn.disabled=false;
+  if(error){ toast('Could not save: '+error.message); return; }
+  closeModal('saleReturnModal');
+  showReturnSlip(data, lines, reason);
+  loadProducts(); loadReturnsTab();
+  if(retKind==='exchange' && Number(data.cash_refund)>0){
+    exchangeCredit = { amount: Number(data.cash_refund), returnNo: data.return_no };
+    document.getElementById('exchangeBannerAmt').textContent = peso(exchangeCredit.amount);
+    document.getElementById('exchangeBannerNo').textContent = data.return_no;
+    document.getElementById('exchangeBanner').classList.remove('hidden');
+    toast('Saved '+data.return_no+' - now add the new items in Sales', true);
+    switchTab('sales', document.querySelector('.tab-btn'));
+  } else {
+    toast('Saved '+data.return_no+(retKind==='return' && Number(data.cash_refund)>0 ? ' - give the customer '+peso(data.cash_refund) : ''), true);
+  }
+}
+function cancelExchange(){
+  exchangeCredit = null;
+  document.getElementById('exchangeBanner').classList.add('hidden');
+  toast('Exchange credit cleared - the return itself stays recorded');
+}
+function showReturnSlip(r, lines, reason){
+  document.getElementById('receiptContent').innerHTML = `
+    <img class="receipt-logo" src="${LOGO}" alt="JR.TAP">
+    <div style="font-size:9px;letter-spacing:1px;">SUPPLIES AND CONSTRUCTION SERVICES</div>
+    <div class="receipt-divider"></div>
+    <div style="font-weight:bold;">${r.kind==='exchange'?'EXCHANGE SLIP':'RETURN / REFUND SLIP'}</div>
+    <div class="receipt-line"><span>No.</span><span>${r.return_no}</span></div>
+    <div class="receipt-line"><span>Original receipt</span><span>#${r.receipt_no}</span></div>
+    <div class="receipt-line"><span>Date</span><span>${new Date().toLocaleString('en-PH')}</span></div>
+    <div class="receipt-line"><span>Processed by</span><span>${escapeHtml(me.full_name)}</span></div>
+    <div class="receipt-divider"></div>
+    ${lines.map(l=>`<div class="receipt-line"><span>${escapeHtml(l.item.product_name)} x${l.qty}</span><span>${peso(Number(l.item.sold_price)*l.qty)}</span></div>`).join('')}
+    <div class="receipt-divider"></div>
+    <div class="receipt-line" style="font-weight:bold;"><span>VALUE RETURNED</span><span>${peso(r.refund_amount)}</span></div>
+    ${Number(r.balance_applied)>0?`<div class="receipt-line"><span>Applied to unpaid balance</span><span>${peso(r.balance_applied)}</span></div>`:''}
+    ${Number(r.cash_refund)>0?`<div class="receipt-line"><span>${r.kind==='exchange'?'Exchange credit':'Cash refunded'}</span><span>${peso(r.cash_refund)}</span></div>`:''}
+    <div class="receipt-divider"></div>
+    <div style="font-size:10px;">Reason: ${escapeHtml(reason)}</div>
+    <div style="font-size:10px;margin-top:14px;">Customer signature: ______________</div>`;
+  document.getElementById('receiptModal').classList.add('active');
+}
+
 async function loadCreditSummary(){
   const { data, error } = await sb.rpc('get_credit_summary');
   if(error){ toast('Could not load credit accounts: '+error.message); return; }
@@ -1654,6 +1889,7 @@ async function loadDashboard(){
   countUp(document.getElementById('mDisc'), data.discounts, pesoShort);
   countUp(document.getElementById('mVat'), data.vat_collected, pesoShort);
   countUp(document.getElementById('mTxn'), data.transactions, v=>Math.round(v));
+  countUp(document.getElementById('mRefunds'), data.refunds||0, pesoShort);
 
   drawTrend(data.daily_series);
   drawTop(data.top_products);
