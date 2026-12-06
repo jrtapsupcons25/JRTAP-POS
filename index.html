@@ -484,6 +484,7 @@ th.admin-only,td.admin-only{}
             <option value="low">Low stock</option>
           </select>
           <button class="primary-btn admin-only" onclick="openNewProduct()">New product</button>
+          <button class="primary-btn admin-only" onclick="openStockCount()" style="background:#111;">Stock count</button>
         </div>
         <table class="data-table">
           <thead><tr><th>Photo</th><th>Product</th><th>Category</th><th>Stock</th><th>Unit</th><th class="admin-only">Cost</th><th>SRP (net)</th><th>With VAT</th><th class="admin-only">Margin</th><th>Status</th><th class="admin-only">Delivery</th></tr></thead>
@@ -528,6 +529,7 @@ th.admin-only,td.admin-only{}
         <select id="historyTypeFilter" onchange="renderActivityLog()" style="padding:10px 13px;border:2px solid var(--line);border-radius:3px;font-size:12px;font-weight:700;">
           <option value="">All activity types</option>
           <option value="Sale">Sales</option>
+          <option value="Stock Count">Stock counts</option>
           <option value="Return">Returns</option>
           <option value="Exchange">Exchanges</option>
           <option value="Payment">Credit payments</option>
@@ -756,6 +758,37 @@ th.admin-only,td.admin-only{}
     <div class="modal-actions">
       <button class="confirm-btn" id="srConfirmBtn" onclick="confirmSaleReturn()">Save return</button>
       <button class="cancel-btn" onclick="closeModal('saleReturnModal')">Cancel</button>
+    </div>
+  </div>
+</div>
+
+<div id="stockCountModal" class="modal">
+  <div class="modal-content" style="max-width:760px;">
+    <h2>Physical <span style="color:var(--red)">stock count</span></h2>
+    <div class="setup-note" style="margin-bottom:10px;">
+      Type the quantity you actually counted for each item. <b>Only items you fill in are changed</b> - blank items keep their current number.
+      Tip: tap <b>Download count sheet</b>, fill the <i>counted_qty</i> column in Excel, then <b>Upload filled sheet</b>.
+    </div>
+    <div class="util-bar" style="margin-bottom:8px;">
+      <input type="text" id="scSearch" placeholder="Search item..." style="flex:1;min-width:160px;padding:10px;border:2px solid var(--line);border-radius:3px;font-size:12.5px;" oninput="renderStockCount()">
+      <button class="stock-btn" onclick="downloadCountSheet()">Download count sheet</button>
+      <button class="stock-btn" onclick="document.getElementById('scFile').click()">Upload filled sheet</button>
+      <input type="file" id="scFile" accept=".csv,text/csv" style="display:none" onchange="importCountSheet(this)">
+    </div>
+    <div id="scSummary" style="font-size:12px;font-weight:700;margin-bottom:6px;"></div>
+    <div style="max-height:340px;overflow:auto;border:1px solid var(--line);">
+      <table class="data-table" style="margin:0;">
+        <thead><tr><th>Item</th><th>Unit</th><th>System qty</th><th>Counted</th></tr></thead>
+        <tbody id="scTable"></tbody>
+      </table>
+    </div>
+    <label style="display:flex;gap:8px;align-items:flex-start;font-size:12px;margin:12px 0 4px;">
+      <input type="checkbox" id="scZero" style="margin-top:2px;">
+      <span>Set every item I did <b>not</b> count to <b>0</b> (use only when counting the WHOLE store for the new starting stock)</span>
+    </label>
+    <div class="modal-actions">
+      <button class="confirm-btn" id="scSaveBtn" onclick="saveStockCount()">Save counts</button>
+      <button class="cancel-btn" onclick="closeModal('stockCountModal')">Close</button>
     </div>
   </div>
 </div>
@@ -1542,6 +1575,98 @@ function renderCustomers(){
 
 /* ================= credit / accounts receivable ================= */
 let creditSales = [];
+/* ================= physical stock count ================= */
+let countEntries = new Map(); // product_id -> counted number
+function openStockCount(){
+  if(!requireOnline('Stock count')) return;
+  countEntries = new Map();
+  document.getElementById('scSearch').value=''; document.getElementById('scZero').checked=false;
+  renderStockCount();
+  document.getElementById('stockCountModal').classList.add('active');
+}
+function renderStockCount(){
+  const q=(document.getElementById('scSearch').value||'').toLowerCase();
+  const list = products.filter(p=>p.name.toLowerCase().includes(q));
+  const shown = list.slice(0,300);
+  document.getElementById('scTable').innerHTML = shown.map(p=>`
+    <tr><td>${escapeHtml(p.name)}</td><td>${escapeHtml(p.unit)}</td><td>${p.stock}</td>
+    <td><input type="number" min="0" step="any" style="width:90px;" value="${countEntries.has(p.id)?countEntries.get(p.id):''}" oninput="setCountEntry(${p.id},this.value)"></td></tr>`).join('')
+    + (list.length>shown.length ? `<tr><td colspan="4" style="color:var(--muted);text-align:center;">Showing first ${shown.length} of ${list.length} - type in the search box to find the rest</td></tr>`:'');
+  updateCountSummary();
+}
+function setCountEntry(id,v){
+  if(v===''||isNaN(parseFloat(v))) countEntries.delete(id); else countEntries.set(id, Math.max(0,parseFloat(v)));
+  updateCountSummary();
+}
+function updateCountSummary(){
+  const changed=[...countEntries].filter(([id,v])=>{const p=products.find(x=>x.id===id);return p&&p.stock!==v;}).length;
+  document.getElementById('scSummary').textContent = countEntries.size+' item(s) counted so far - '+changed+' differ from the system number';
+}
+function csvCell(v){ v=String(v==null?'':v); return /[",\n]/.test(v) ? '"'+v.replace(/"/g,'""')+'"' : v; }
+function downloadCountSheet(){
+  const rows=[['product_id','name','category','unit','system_qty','counted_qty']]
+    .concat(products.slice().sort((a,b)=>a.category.localeCompare(b.category)||a.name.localeCompare(b.name))
+      .map(p=>[p.id,p.name,p.category,p.unit,p.stock,'']));
+  const csv='\ufeff'+rows.map(r=>r.map(csvCell).join(',')).join('\r\n');
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv'}));
+  a.download='JRTAP-stock-count-sheet-'+new Date().toISOString().slice(0,10)+'.csv';
+  document.body.appendChild(a); a.click(); a.remove();
+}
+function parseCsv(text){
+  const rows=[]; let row=[], cell='', q=false;
+  text=text.replace(/^\ufeff/,'');
+  for(let i=0;i<text.length;i++){
+    const c=text[i];
+    if(q){ if(c==='"'){ if(text[i+1]==='"'){cell+='"';i++;} else q=false; } else cell+=c; }
+    else if(c==='"') q=true;
+    else if(c===','){ row.push(cell); cell=''; }
+    else if(c==='\n'||c==='\r'){ if(c==='\r'&&text[i+1]==='\n') i++; row.push(cell); cell=''; if(row.length>1||row[0]!=='') rows.push(row); row=[]; }
+    else cell+=c;
+  }
+  if(cell!==''||row.length){ row.push(cell); rows.push(row); }
+  return rows;
+}
+function importCountSheet(inp){
+  const f=inp.files[0]; if(!f) return;
+  const rd=new FileReader();
+  rd.onload=()=>{
+    const rows=parseCsv(String(rd.result));
+    const head=(rows[0]||[]).map(h=>h.trim().toLowerCase());
+    const iId=head.indexOf('product_id'), iC=head.indexOf('counted_qty');
+    if(iId<0||iC<0){ toast('This is not the count sheet - it needs product_id and counted_qty columns'); inp.value=''; return; }
+    let n=0, bad=0;
+    rows.slice(1).forEach(r=>{
+      const id=parseInt(r[iId]), raw=(r[iC]||'').trim();
+      if(!id||raw==='') return;
+      const v=parseFloat(raw);
+      if(isNaN(v)||v<0){ bad++; return; }
+      if(products.find(p=>p.id===id)){ countEntries.set(id,v); n++; }
+    });
+    inp.value='';
+    renderStockCount();
+    toast('Loaded '+n+' counted item(s) from the sheet'+(bad?' - '+bad+' row(s) skipped (not a valid number)':'')+'. Review, then tap Save counts.', true);
+  };
+  rd.readAsText(f);
+}
+async function saveStockCount(){
+  if(!requireOnline('Stock count')) return;
+  const zero=document.getElementById('scZero').checked;
+  if(!countEntries.size && !zero){ toast('Enter at least one counted quantity'); return; }
+  const changed=[...countEntries].filter(([id,v])=>{const p=products.find(x=>x.id===id);return p&&p.stock!==v;}).length;
+  const msg='Save this stock count?\n\n'+countEntries.size+' item(s) counted, '+changed+' will change.'
+    +(zero?'\n\nALL OTHER ITEMS WILL BE SET TO 0.':'\n\nItems you left blank stay as they are.')+'\n\nThis cannot be undone from the app.';
+  if(!confirm(msg)) return;
+  const btn=document.getElementById('scSaveBtn'); btn.disabled=true; btn.textContent='Saving...';
+  const counts=[...countEntries].map(([product_id,counted])=>({product_id,counted}));
+  const { data, error } = await sb.rpc('apply_stock_count', { p_counts: counts, p_zero_uncounted: zero, p_note: 'Physical count' });
+  btn.disabled=false; btn.textContent='Save counts';
+  if(error){ toast('Could not save count: '+error.message); return; }
+  closeModal('stockCountModal');
+  await loadProducts(); renderInventory();
+  toast('Stock count saved - '+data.changed+' changed'+(data.zeroed?', '+data.zeroed+' set to 0':''), true);
+}
+
 /* ================= returns & exchanges ================= */
 let retSale = null, retKind = 'return';
 async function loadReturnsTab(){ await searchSalesForReturn(); loadRecentReturns(); }
